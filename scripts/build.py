@@ -83,11 +83,22 @@ def markdown_to_html(md_text):
     # Detect markdown tables
     html = re.sub(r'(\|.+\|\n\|[-:\s|]+\|\n(?:\|.+\|\n?)+)', convert_table, html)
 
-    # Headers
-    html = re.sub(r'^#### (.*$)', r'<h4>\1</h4>', html, flags=re.M)
-    html = re.sub(r'^### (.*$)', r'<h3>\1</h3>', html, flags=re.M)
-    html = re.sub(r'^## (.*$)', r'<h2>\1</h2>', html, flags=re.M)
-    html = re.sub(r'^# (.*$)', r'<h1>\1</h1>', html, flags=re.M)
+    # Headers (with optional {#anchor-id} syntax)
+    def heading_repl(level):
+        def _repl(m):
+            text = m.group(1).strip()
+            id_match = re.search(r'\s*\{#([a-zA-Z0-9_-]+)\}\s*$', text)
+            if id_match:
+                hid = id_match.group(1)
+                clean_text = text[:id_match.start()].strip()
+                return f'<h{level} id="{hid}">{clean_text}</h{level}>'
+            return f'<h{level}>{text}</h{level}>'
+        return _repl
+
+    html = re.sub(r'^#### (.*$)', heading_repl(4), html, flags=re.M)
+    html = re.sub(r'^### (.*$)', heading_repl(3), html, flags=re.M)
+    html = re.sub(r'^## (.*$)', heading_repl(2), html, flags=re.M)
+    html = re.sub(r'^# (.*$)', heading_repl(1), html, flags=re.M)
 
     # Bold and Italic
     html = re.sub(r'\*\*(.*?)\*\*', r'<strong>\1</strong>', html)
@@ -337,6 +348,10 @@ def render_full_page(title, desc, canonical, body_html, is_home=False, breadcrum
 
 all_sitemap_urls = []
 
+def add_sitemap_url(url, lastmod_raw=None):
+    lm = (lastmod_raw or "2026-09-22")[:10]
+    all_sitemap_urls.append((url, lm))
+
 # 1. Render Homepage
 home_fm, home_md = parse_markdown("content/_index.md")
 home_body = markdown_to_html(home_md)
@@ -345,11 +360,13 @@ home_html = render_full_page(
     site_profile["siteDescription"],
     f"{DOMAIN}/",
     f"{home_body}",
-    is_home=True
+    is_home=True,
+    published_time=home_fm.get("date"),
+    modified_time=home_fm.get("lastmod")
 )
 with open(f"{PUBLIC_DIR}/index.html", "w", encoding="utf-8") as f:
     f.write(home_html)
-all_sitemap_urls.append(f"{DOMAIN}/")
+add_sitemap_url(f"{DOMAIN}/", home_fm.get("lastmod"))
 
 # 2. Render Services Page
 services_fm, services_md = parse_markdown("content/services/_index.md")
@@ -365,12 +382,14 @@ services_html = render_full_page(
     services_fm.get('description'),
     f"{DOMAIN}/services/",
     services_body,
-    breadcrumbs=[("首页", "/"), ("自营精选服务", "/services/")]
+    breadcrumbs=[("首页", "/"), ("自营精选服务", "/services/")],
+    published_time=services_fm.get("date"),
+    modified_time=services_fm.get("lastmod")
 )
 os.makedirs(f"{PUBLIC_DIR}/services", exist_ok=True)
 with open(f"{PUBLIC_DIR}/services/index.html", "w", encoding="utf-8") as f:
     f.write(services_html)
-all_sitemap_urls.append(f"{DOMAIN}/services/")
+add_sitemap_url(f"{DOMAIN}/services/", services_fm.get("lastmod"))
 
 # 3. Render FAQ Hub
 faq_fm, faq_md = parse_markdown("content/faq/_index.md")
@@ -385,12 +404,14 @@ faq_html = render_full_page(
     faq_fm.get('description'),
     f"{DOMAIN}/faq/",
     faq_body,
-    breadcrumbs=[("首页", "/"), ("常见问题100问", "/faq/")]
+    breadcrumbs=[("首页", "/"), ("常见问题100问", "/faq/")],
+    published_time=faq_fm.get("date"),
+    modified_time=faq_fm.get("lastmod")
 )
 os.makedirs(f"{PUBLIC_DIR}/faq", exist_ok=True)
 with open(f"{PUBLIC_DIR}/faq/index.html", "w", encoding="utf-8") as f:
     f.write(faq_html)
-all_sitemap_urls.append(f"{DOMAIN}/faq/")
+add_sitemap_url(f"{DOMAIN}/faq/", faq_fm.get("lastmod"))
 
 # 4. Render Trust Pages
 trust_slugs = ["about", "contact", "editorial-policy", "methodology", "corrections", "affiliate-disclosure", "privacy", "terms", "disclaimer"]
@@ -407,12 +428,14 @@ for slug in trust_slugs:
         t_fm.get('description'),
         f"{DOMAIN}/{slug}/",
         t_body,
-        breadcrumbs=[("首页", "/"), (t_fm.get('title'), f"/{slug}/")]
+        breadcrumbs=[("首页", "/"), (t_fm.get('title'), f"/{slug}/")],
+        published_time=t_fm.get("date"),
+        modified_time=t_fm.get("lastmod")
     )
     os.makedirs(f"{PUBLIC_DIR}/{slug}", exist_ok=True)
     with open(f"{PUBLIC_DIR}/{slug}/index.html", "w", encoding="utf-8") as f:
         f.write(t_html)
-    all_sitemap_urls.append(f"{DOMAIN}/{slug}/")
+    add_sitemap_url(f"{DOMAIN}/{slug}/", t_fm.get("lastmod"))
 
 # 5. Render 27 Provider Pages & All Providers Hub Page
 os.makedirs(f"{PUBLIC_DIR}/providers", exist_ok=True)
@@ -421,10 +444,12 @@ for p in providers:
     p_path = f"content/providers/{slug}.md"
     if os.path.exists(p_path):
         p_fm, p_md = parse_markdown(p_path)
+        p_lastmod = p_fm.get('lastmod', p['lastChecked'])[:10]
         p_body = f"""<article class="article-post">
           <h1 class="page-title">{p_fm.get('title')}</h1>
           <div class="article-meta">
-            <span>📅 核验日期：{p['lastChecked']}</span>
+            <span>📅 套餐核对：{p['lastChecked']}</span>
+            <span>🔄 正文修订：{p_lastmod}</span>
             <span>⭐ 推荐排名：第 {p['rank']} 名</span>
             <span>✍️ 评测团队：梯子view 独家核验</span>
           </div>
@@ -439,12 +464,14 @@ for p in providers:
             p_fm.get('description'),
             f"{DOMAIN}/providers/{slug}/",
             p_body,
-            breadcrumbs=[("首页", "/"), ("全部机场测评", "/providers/"), (p['name'], f"/providers/{slug}/")]
+            breadcrumbs=[("首页", "/"), ("全部机场测评", "/providers/"), (p['name'], f"/providers/{slug}/")],
+            published_time=p_fm.get("date"),
+            modified_time=p_fm.get("lastmod")
         )
         os.makedirs(f"{PUBLIC_DIR}/providers/{slug}", exist_ok=True)
         with open(f"{PUBLIC_DIR}/providers/{slug}/index.html", "w", encoding="utf-8") as f:
             f.write(p_html)
-        all_sitemap_urls.append(f"{DOMAIN}/providers/{slug}/")
+        add_sitemap_url(f"{DOMAIN}/providers/{slug}/", p_fm.get("lastmod"))
 
 # Render /providers/ Hub Page (全部机场测评大全)
 hub_fm, hub_md = parse_markdown("content/providers/_index.md")
@@ -500,10 +527,11 @@ for p in providers:
     </div>
     """
 
+hub_lastmod = hub_fm.get('lastmod', '2026-09-22')[:10]
 hub_body = f"""<article class="article-post">
   <h1 class="page-title">{hub_fm.get('title', '全部机场测评大全')}</h1>
   <div class="article-meta">
-    <span>📅 核验更新：2026-09-22</span>
+    <span>📅 核验更新：{hub_lastmod}</span>
     <span>📊 测评规模：全网 27 家主流梯子实机核验</span>
     <span>✍️ 评测团队：梯子view 独家评测室</span>
   </div>
@@ -523,11 +551,13 @@ hub_html = render_full_page(
     hub_fm.get('description', '2026年全部27家机场测评汇总'),
     hub_canonical,
     hub_body,
-    breadcrumbs=[("首页", "/"), ("全部机场测评", hub_canonical)]
+    breadcrumbs=[("首页", "/"), ("全部机场测评", hub_canonical)],
+    published_time=hub_fm.get("date"),
+    modified_time=hub_fm.get("lastmod")
 )
 with open(f"{PUBLIC_DIR}/providers/index.html", "w", encoding="utf-8") as f:
     f.write(hub_html)
-all_sitemap_urls.append(hub_canonical)
+add_sitemap_url(hub_canonical, hub_fm.get("lastmod"))
 
 # 6. Render Categories and 53 Articles
 categories_meta = {
@@ -585,9 +615,9 @@ for cat_dir, meta in categories_meta.items():
                 os.makedirs(f"{PUBLIC_DIR}/categories/{cat_dir}/{a_slug}", exist_ok=True)
                 with open(f"{PUBLIC_DIR}/categories/{cat_dir}/{a_slug}/index.html", "w", encoding="utf-8") as f_out:
                     f_out.write(a_html)
-                all_sitemap_urls.append(a_canonical)
+                add_sitemap_url(a_canonical, a_fm.get("lastmod", a_fm.get("date")))
                 
-                cat_articles.append((a_slug, a_title, a_desc, a_fm.get("date", "2026-09-22")[:10]))
+                cat_articles.append((a_slug, a_title, a_desc, a_fm.get("date", "2026-09-22")[:10], a_fm.get("lastmod", a_fm.get("date", "2026-09-22"))[:10]))
 
     # Render Category List Page
     list_body = f"""<div class="category-header">
@@ -597,7 +627,7 @@ for cat_dir, meta in categories_meta.items():
     {promo_card_tpl}
     <div class="posts-list">
     """
-    for a_slug, a_title, a_desc, a_date in cat_articles:
+    for a_slug, a_title, a_desc, a_date, _ in cat_articles:
         list_body += f"""
       <div class="post-card">
         <h3><a href="/categories/{cat_dir}/{a_slug}/">{a_title}</a></h3>
@@ -610,17 +640,19 @@ for cat_dir, meta in categories_meta.items():
         """
     list_body += "</div>"
     
+    cat_lastmod = max([x[4] for x in cat_articles], default="2026-09-22")
     cat_canonical = f"{DOMAIN}/categories/{cat_dir}/"
     cat_html = render_full_page(
         f"{meta['name']} - 2026科学上网指南 | 梯子view",
         meta['desc'],
         cat_canonical,
         list_body,
-        breadcrumbs=[("首页", "/"), (meta['name'], cat_canonical)]
+        breadcrumbs=[("首页", "/"), (meta['name'], cat_canonical)],
+        modified_time=f"{cat_lastmod}T08:00:00+08:00"
     )
     with open(f"{PUBLIC_DIR}/categories/{cat_dir}/index.html", "w", encoding="utf-8") as f_out:
         f_out.write(cat_html)
-    all_sitemap_urls.append(cat_canonical)
+    add_sitemap_url(cat_canonical, cat_lastmod)
 
 # 7. Render 404 Page
 with open("layouts/404.html", "r", encoding="utf-8") as f:
@@ -638,10 +670,10 @@ with open(f"{PUBLIC_DIR}/404.html", "w", encoding="utf-8") as f:
 
 # 8. Generate Sitemap.xml
 sitemap_xml = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
-for url in sorted(all_sitemap_urls):
+for url, lm in sorted(all_sitemap_urls, key=lambda x: x[0]):
     sitemap_xml.append("  <url>")
     sitemap_xml.append(f"    <loc>{url}</loc>")
-    sitemap_xml.append("    <lastmod>2026-09-22</lastmod>")
+    sitemap_xml.append(f"    <lastmod>{lm}</lastmod>")
     sitemap_xml.append("    <changefreq>weekly</changefreq>")
     sitemap_xml.append("    <priority>0.8</priority>")
     sitemap_xml.append("  </url>")
@@ -651,6 +683,7 @@ with open(f"{PUBLIC_DIR}/sitemap.xml", "w", encoding="utf-8") as f:
     f.write("\n".join(sitemap_xml))
 
 # 9. Generate RSS index.xml
+max_lastmod = max([lm for _, lm in all_sitemap_urls], default="2026-09-22")
 rss_xml = [
     '<?xml version="1.0" encoding="utf-8" standalone="yes"?>',
     '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
@@ -659,10 +692,10 @@ rss_xml = [
     f'    <link>{DOMAIN}/</link>',
     f'    <description>{site_profile["siteDescription"]}</description>',
     '    <language>zh-CN</language>',
-    f'    <lastBuildDate>{datetime.now().strftime("%a, %d %b %Y %H:%M:%S +0800")}</lastBuildDate>',
+    f'    <lastBuildDate>{datetime.strptime(max_lastmod, "%Y-%m-%d").strftime("%a, %d %b %Y 08:00:00 +0800")}</lastBuildDate>',
     f'    <atom:link href="{DOMAIN}/index.xml" rel="self" type="application/rss+xml" />'
 ]
-for url in sorted(all_sitemap_urls)[:25]:
+for url, _ in sorted(all_sitemap_urls, key=lambda x: x[0])[:25]:
     rss_xml.append("    <item>")
     rss_xml.append(f"      <title>{url.split('/')[-2] if url.endswith('/') else url.split('/')[-1]}</title>")
     rss_xml.append(f"      <link>{url}</link>")
@@ -685,8 +718,17 @@ with open(os.path.join(redirect_dir, "index.html"), "w", encoding="utf-8") as f_
   <meta http-equiv="refresh" content="0; url=/categories/faq/airport-node-timeout-fix/">
   <link rel="canonical" href="https://tiziview.co/categories/faq/airport-node-timeout-fix/">
   <title>页面重定向中 - 梯子view</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "页面重定向中 - 梯子view",
+    "url": "https://tiziview.co/categories/faq/airport-node-timeout-fix/"
+  }
+  </script>
 </head>
 <body>
+  <h1>页面已迁移</h1>
   <p>页面已迁移，正在跳转至：<a href="/categories/faq/airport-node-timeout-fix/">/categories/faq/airport-node-timeout-fix/</a></p>
 </body>
 </html>
